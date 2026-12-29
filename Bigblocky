@@ -1,0 +1,195 @@
+-- LocalScript: Character Scale + Toggle GUI + Slider (1-100)
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local MIN_SCALE = 1
+local MAX_SCALE = 100
+local currentScale = 1
+local enabled = false
+local dragging = false
+
+-- เก็บขนาดเดิมของ R6 Parts (เผื่อรีเซ็ต)
+local originalR6Sizes = {}
+
+local function cacheR6Sizes(character)
+	originalR6Sizes = {}
+	for _, part in ipairs(character:GetDescendants()) do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			originalR6Sizes[part] = part.Size
+		end
+	end
+end
+
+local function applyCharacterScale(scale)
+	local character = LocalPlayer.Character
+	if not character then return end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+
+	-- กรณี R15 (ใช้ Scale Values)
+	local bodyDepth = humanoid:FindFirstChild("BodyDepthScale")
+	local bodyHeight = humanoid:FindFirstChild("BodyHeightScale")
+	local bodyWidth = humanoid:FindFirstChild("BodyWidthScale")
+	local headScale = humanoid:FindFirstChild("HeadScale")
+
+	if bodyDepth and bodyHeight and bodyWidth and headScale then
+		bodyDepth.Value = scale
+		bodyHeight.Value = scale
+		bodyWidth.Value = scale
+		headScale.Value = scale
+		return
+	end
+
+	-- กรณี R6 (ปรับขนาด BasePart และ Motor6D C0/C1)
+	if next(originalR6Sizes) == nil then
+		cacheR6Sizes(character)
+	end
+
+	for part, baseSize in pairs(originalR6Sizes) do
+		if part and part.Parent then
+			part.Size = baseSize * scale
+		end
+	end
+
+	for _, motor in ipairs(character:GetDescendants()) do
+		if motor:IsA("Motor6D") then
+			if not motor:GetAttribute("OrigC0") then
+				motor:SetAttribute("OrigC0", motor.C0)
+				motor:SetAttribute("OrigC1", motor.C1)
+			end
+			local c0 = motor:GetAttribute("OrigC0")
+			local c1 = motor:GetAttribute("OrigC1")
+			motor.C0 = CFrame.new(c0.Position * scale) * (c0 - c0.Position)
+			motor.C1 = CFrame.new(c1.Position * scale) * (c1 - c1.Position)
+		end
+	end
+end
+
+-- สร้าง GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "BigCharacterGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = PlayerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 260, 0, 135)
+frame.Position = UDim2.new(0, 20, 0.5, -67)
+frame.BackgroundColor3 = Color3.fromRGB(28, 30, 36)
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(1, -24, 0, 38)
+toggleBtn.Position = UDim2.new(0, 12, 0, 12)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(220, 53, 69)
+toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 15
+toggleBtn.Text = "Big Character: OFF"
+toggleBtn.Parent = frame
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 8)
+
+local valueLabel = Instance.new("TextLabel")
+valueLabel.Size = UDim2.new(1, -24, 0, 22)
+valueLabel.Position = UDim2.new(0, 12, 0, 58)
+valueLabel.BackgroundTransparency = 1
+valueLabel.TextColor3 = Color3.fromRGB(235, 235, 235)
+valueLabel.Font = Enum.Font.GothamSemibold
+valueLabel.TextSize = 14
+valueLabel.TextXAlignment = Enum.TextXAlignment.Left
+valueLabel.Text = "Scale: 1"
+valueLabel.Parent = frame
+
+local sliderBg = Instance.new("Frame")
+sliderBg.Size = UDim2.new(1, -24, 0, 14)
+sliderBg.Position = UDim2.new(0, 12, 0, 92)
+sliderBg.BackgroundColor3 = Color3.fromRGB(60, 64, 75)
+sliderBg.BorderSizePixel = 0
+sliderBg.Parent = frame
+Instance.new("UICorner", sliderBg).CornerRadius = UDim.new(1, 0)
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new(0, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+sliderFill.BorderSizePixel = 0
+sliderFill.Parent = sliderBg
+Instance.new("UICorner", sliderFill).CornerRadius = UDim.new(1, 0)
+
+local sliderKnob = Instance.new("TextButton")
+sliderKnob.Size = UDim2.new(0, 22, 0, 22)
+sliderKnob.Position = UDim2.new(0, -11, 0.5, -11)
+sliderKnob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+sliderKnob.Text = ""
+sliderKnob.Parent = sliderBg
+Instance.new("UICorner", sliderKnob).CornerRadius = UDim.new(1, 0)
+
+local function setScaleFromRatio(ratio)
+	ratio = math.clamp(ratio, 0, 1)
+	currentScale = math.floor(MIN_SCALE + (MAX_SCALE - MIN_SCALE) * ratio + 0.5)
+	sliderFill.Size = UDim2.new(ratio, 0, 1, 0)
+	sliderKnob.Position = UDim2.new(ratio, -11, 0.5, -11)
+	valueLabel.Text = "Scale: " .. tostring(currentScale)
+
+	if enabled then
+		applyCharacterScale(currentScale)
+	end
+end
+
+local function updateSliderFromInput(input)
+	local absPos = sliderBg.AbsolutePosition.X
+	local absSize = sliderBg.AbsoluteSize.X
+	if absSize <= 0 then return end
+	setScaleFromRatio((input.Position.X - absPos) / absSize)
+end
+
+sliderBg.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		updateSliderFromInput(input)
+	end
+end)
+
+sliderKnob.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		updateSliderFromInput(input)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+	enabled = not enabled
+	if enabled then
+		toggleBtn.Text = "Big Character: ON"
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(40, 167, 69)
+		applyCharacterScale(currentScale)
+	else
+		toggleBtn.Text = "Big Character: OFF"
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(220, 53, 69)
+		applyCharacterScale(1)
+	end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(character)
+	originalR6Sizes = {}
+	character:WaitForChild("Humanoid")
+	task.wait(0.2)
+	if enabled then
+		applyCharacterScale(currentScale)
+	end
+end)
